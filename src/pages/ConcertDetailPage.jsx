@@ -8,7 +8,7 @@ import { Button } from '../components/ui/button.jsx'
 import { Input } from '../components/ui/input.jsx'
 import { Badge } from '../components/ui/badge.jsx'
 import { Card, CardContent, CardHeader, CardTitle } from '../components/ui/card.jsx'
-import { getConcert, addMyKeyword } from '../lib/api.js'
+import { getConcert, getCachedConcert, addMyKeyword } from '../lib/api.js'
 import { formatPeriod } from '../lib/format.js'
 import { splitPeople, cleanArtistName } from '../lib/match.js'
 
@@ -242,7 +242,7 @@ function DetailImages({ images = [] }) {
 export default function ConcertDetailPage() {
   const { id } = useParams()
   const navigate = useNavigate()
-  const [concert, setConcert] = useState(null)
+  const [concert, setConcert] = useState(() => getCachedConcert(id)?.concert || null)
   const [error, setError] = useState('')
   const [song, setSong] = useState('')
   const [notice, setNotice] = useState('')
@@ -256,8 +256,13 @@ export default function ConcertDetailPage() {
   }
 
   useEffect(() => {
+    window.scrollTo(0, 0)
+  }, [id])
+
+  useEffect(() => {
     let cancelled = false
-    setConcert(null)
+    const cached = getCachedConcert(id)?.concert || null
+    setConcert(cached)
     setError('')
     getConcert(id)
       .then((response) => {

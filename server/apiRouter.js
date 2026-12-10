@@ -9,12 +9,15 @@ import {
   reextractEmptyTitlePrograms,
 } from "./programExtractor.js";
 import {
+  appendInquiry,
   getKstDateString,
   loadAnalytics,
+  loadInquiries,
   loadSubscribers,
   recordDailyVisit,
   recordSearchQuery,
   saveAnalytics,
+  saveInquiries,
   saveSubscribers,
 } from "./storage.js";
 import { getBatchQuotaState, sendVerificationEmail } from "./emailService.js";
@@ -124,6 +127,79 @@ export function createApiRouter(serviceKey) {
       return res.status(200).json({ ok: true, ...result });
     } catch (err) {
       return res.status(500).json({ ok: false, error: err.message });
+    }
+  });
+
+  // =========================================================================
+  // 공개 문의/건의 접수 API (POST /api/inquiries)
+  // =========================================================================
+  const inquiryRateMap = new Map();
+
+  router.post("/inquiries", (req, res) => {
+    try {
+      const email = String(req.body?.email || "")
+        .trim()
+        .toLowerCase();
+      const content = String(req.body?.content || "").trim();
+      const category =
+        String(req.body?.category || "일반/개인정보 문의").trim().slice(0, 40) ||
+        "일반/개인정보 문의";
+
+      if (!email || !isValidEmail(email)) {
+        return res.status(400).json({
+          ok: false,
+          error: "답변 받으실 올바른 이메일 주소를 입력해 주세요.",
+        });
+      }
+      if (content.length < 5) {
+        return res.status(400).json({
+          ok: false,
+          error: "문의 또는 건의 내용을 5자 이상 입력해 주세요.",
+        });
+      }
+      if (content.length > 2000) {
+        return res.status(400).json({
+          ok: false,
+          error: "문의 내용은 2,000자 이하로 작성해 주세요.",
+        });
+      }
+
+      const forwarded = String(req.headers["x-forwarded-for"] || "")
+        .split(",")[0]
+        .trim();
+      const ip = forwarded || req.ip || req.socket?.remoteAddress || "unknown";
+
+      // 간단한 스팸 방지: IP당 10초 쿨다운 + 시간당 최대 10건
+      const now = Date.now();
+      const recentTimestamps = (inquiryRateMap.get(ip) || []).filter(
+        (ts) => now - ts < 60 * 60 * 1000
+      );
+      if (recentTimestamps.length > 0 && now - recentTimestamps[recentTimestamps.length - 1] < 10_000) {
+        return res.status(429).json({
+          ok: false,
+          error: "잠시 후 다시 시도해 주세요.",
+        });
+      }
+      if (recentTimestamps.length >= 10) {
+        return res.status(429).json({
+          ok: false,
+          error: "시간당 문의 접수 한도를 초과했습니다. 잠시 후 다시 시도해 주세요.",
+        });
+      }
+      recentTimestamps.push(now);
+      inquiryRateMap.set(ip, recentTimestamps);
+
+      const entry = appendInquiry({ email, content, category, ip });
+      return res.status(200).json({
+        ok: true,
+        id: entry.id,
+        message: "문의가 정상적으로 접수되었습니다. 확인 후 입력하신 이메일로 안내드리겠습니다.",
+      });
+    } catch (err) {
+      return res.status(500).json({
+        ok: false,
+        error: err.message || "문의 접수 중 오류가 발생했습니다.",
+      });
     }
   });
 
@@ -250,6 +326,10 @@ export function createApiRouter(serviceKey) {
     const cache = getAllProgramsCache();
     const totalCachedCount = Object.keys(cache).length;
 
+    // 7. 접수된 문의/건의 통계
+    const inquiries = loadInquiries();
+    const unreadInquiriesCount = inquiries.filter((q) => q.status !== "resolved").length;
+
     return res.status(200).json({
       ok: true,
       today,
@@ -259,6 +339,8 @@ export function createApiRouter(serviceKey) {
       verifiedSubscribers,
       todayEmailSent,
       dailyEmailLimit: 100,
+      unreadInquiriesCount,
+      totalInquiriesCount: inquiries.length,
       visitors: {
         todayUv: todayVisitors,
         cumulativeUv: totalVisitors,
@@ -585,6 +667,61 @@ export function createApiRouter(serviceKey) {
     } catch (err) {
       return res.status(500).json({ ok: false, error: err.message });
     }
+  });
+
+  /**
+   * 관리자 문의/건의 목록 조회 (GET /api/admin/inquiries)
+   */
+  router.get("/admin/inquiries", (req, res) => {
+    const inquiries = loadInquiries();
+    const unreadCount = inquiries.filter((q) => q.status !== "resolved").length;
+    return res.status(200).json({
+      ok: true,
+      inquiries,
+      unreadCount,
+      totalCount: inquiries.length,
+    });
+  });
+
+  /**
+   * 관리자 문의/건의 처리 상태 변경 (PATCH /api/admin/inquiries/:id)
+   */
+  router.patch("/admin/inquiries/:id", (req, res) => {
+    const id = decodeURIComponent(req.params.id || "").trim();
+    const inquiries = loadInquiries();
+    const target = inquiries.find((item) => item.id === id);
+    if (!target) {
+      return res.status(404).json({ ok: false, error: "해당 문의를 찾을 수 없습니다." });
+    }
+
+    const nextStatus =
+      req.body?.status === "resolved" || req.body?.status === "unread"
+        ? req.body.status
+        : target.status === "resolved"
+        ? "unread"
+        : "resolved";
+
+    target.status = nextStatus;
+    saveInquiries(inquiries);
+
+    return res.status(200).json({ ok: true, inquiry: target });
+  });
+
+  /**
+   * 관리자 문의/건의 삭제 (DELETE /api/admin/inquiries/:id)
+   */
+  router.delete("/admin/inquiries/:id", (req, res) => {
+    const id = decodeURIComponent(req.params.id || "").trim();
+    const inquiries = loadInquiries();
+    const idx = inquiries.findIndex((item) => item.id === id);
+    if (idx === -1) {
+      return res.status(404).json({ ok: false, error: "해당 문의를 찾을 수 없습니다." });
+    }
+
+    inquiries.splice(idx, 1);
+    saveInquiries(inquiries);
+
+    return res.status(200).json({ ok: true, deletedId: id });
   });
 
   // =========================================================================

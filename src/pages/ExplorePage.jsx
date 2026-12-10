@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useState } from 'react'
-import { Link, useSearchParams } from 'react-router-dom'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { Link, useNavigationType, useSearchParams } from 'react-router-dom'
 import {
   Calendar,
   MapPin,
@@ -17,10 +17,21 @@ import MapExplorer, {
   matchConcertRegion,
 } from '../components/MapExplorer.jsx'
 import { Card, CardContent } from '../components/ui/card.jsx'
-import { getConcerts } from '../lib/api.js'
+import { getConcerts, getCachedConcerts, isConcertsCacheFresh } from '../lib/api.js'
 import { formatPeriod } from '../lib/format.js'
 
 const PAGE_SIZE = 20
+
+// 상세 페이지에서 뒤로가기 시 즉시 복원용 모듈 상태 캐시
+let savedExploreViewState = {
+  mode: '',
+  state: '',
+  selectedDate: '',
+  selectedRegion: 'all',
+  selectedVenue: '',
+  visibleCount: PAGE_SIZE,
+  scrollY: 0,
+}
 
 function toYmdDot(date) {
   return `${date.getFullYear()}.${String(date.getMonth() + 1).padStart(2, '0')}.${String(
@@ -178,24 +189,44 @@ function SearchSkeletonCards() {
 }
 
 export default function ExplorePage() {
+  const navigationType = useNavigationType()
   const [params, setParams] = useSearchParams()
   const mode = params.get('mode') === 'map' ? 'map' : 'calendar'
   const state = params.get('state') || 'all'
+  const isBackNav = navigationType === 'POP'
 
-  const [data, setData] = useState(null)
-  const [loading, setLoading] = useState(true)
-  const [visibleCount, setVisibleCount] = useState(PAGE_SIZE)
+  const [data, setData] = useState(() => getCachedConcerts())
+  const [loading, setLoading] = useState(() => !getCachedConcerts())
 
   const todayStr = useMemo(() => toYmdDot(new Date()), [])
-  const [selectedDate, setSelectedDate] = useState(todayStr)
-  const [selectedRegion, setSelectedRegion] = useState('all')
-  const [selectedVenue, setSelectedVenue] = useState('')
+  const canRestore =
+    isBackNav && savedExploreViewState.mode === mode && savedExploreViewState.state === state
+
+  const [selectedDate, setSelectedDate] = useState(() =>
+    canRestore && savedExploreViewState.selectedDate ? savedExploreViewState.selectedDate : todayStr
+  )
+  const [selectedRegion, setSelectedRegion] = useState(() =>
+    canRestore ? savedExploreViewState.selectedRegion : 'all'
+  )
+  const [selectedVenue, setSelectedVenue] = useState(() =>
+    canRestore ? savedExploreViewState.selectedVenue : ''
+  )
+  const [visibleCount, setVisibleCount] = useState(() =>
+    canRestore ? savedExploreViewState.visibleCount : PAGE_SIZE
+  )
+
+  const filterKey = `${mode}|${state}|${selectedDate}|${selectedRegion}|${selectedVenue}`
+  const prevFilterKeyRef = useRef(filterKey)
 
   useEffect(() => {
     document.title = 'cloudcon (클라우드콘) · 공연 모아보기 | Cloudcon'
   }, [])
 
   useEffect(() => {
+    if (isConcertsCacheFresh() && data) {
+      setLoading(false)
+      return
+    }
     let cancelled = false
     getConcerts()
       .then((response) => {
@@ -210,8 +241,45 @@ export default function ExplorePage() {
   }, [])
 
   useEffect(() => {
-    setVisibleCount(PAGE_SIZE)
-  }, [mode, state, selectedDate, selectedRegion, selectedVenue])
+    if (prevFilterKeyRef.current !== filterKey) {
+      prevFilterKeyRef.current = filterKey
+      setVisibleCount(PAGE_SIZE)
+    }
+  }, [filterKey])
+
+  useLayoutEffect(() => {
+    if (canRestore && savedExploreViewState.scrollY > 0) {
+      window.scrollTo(0, savedExploreViewState.scrollY)
+    }
+  }, [])
+
+  useEffect(() => {
+    savedExploreViewState = {
+      mode,
+      state,
+      selectedDate,
+      selectedRegion,
+      selectedVenue,
+      visibleCount,
+      scrollY: savedExploreViewState.scrollY,
+    }
+  }, [mode, state, selectedDate, selectedRegion, selectedVenue, visibleCount])
+
+  useEffect(() => {
+    const onScroll = () => {
+      savedExploreViewState = {
+        mode,
+        state,
+        selectedDate,
+        selectedRegion,
+        selectedVenue,
+        visibleCount,
+        scrollY: window.scrollY,
+      }
+    }
+    window.addEventListener('scroll', onScroll, { passive: true })
+    return () => window.removeEventListener('scroll', onScroll)
+  }, [mode, state, selectedDate, selectedRegion, selectedVenue, visibleCount])
 
   function handleSwitchMode(nextMode) {
     const next = { mode: nextMode }
@@ -280,7 +348,7 @@ export default function ExplorePage() {
   }, [selectedRegion])
 
   return (
-    <main className="mx-auto max-w-[840px] px-6 py-10 md:py-12 flex flex-col items-center animate-fade-up">
+    <main className={`mx-auto max-w-[840px] px-6 py-10 md:py-12 flex flex-col items-center ${isBackNav ? '' : 'animate-fade-up'}`}>
       {/* 상단 타이틀 & 직관적인 모드 전환 탭 카드 */}
       <div className="w-full max-w-[800px] mb-7">
         <div className="mb-6">

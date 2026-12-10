@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useState } from 'react'
-import { Link, useNavigate, useSearchParams } from 'react-router-dom'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { Link, useNavigate, useNavigationType, useSearchParams } from 'react-router-dom'
 import {
   Search,
   X,
@@ -20,12 +20,22 @@ import Poster from '../components/Poster.jsx'
 import StatePill from '../components/StatePill.jsx'
 import { Button } from '../components/ui/button.jsx'
 import { Card, CardContent } from '../components/ui/card.jsx'
-import { getConcerts, addMyKeyword, trackSearch } from '../lib/api.js'
+import {
+  getConcerts,
+  getCachedConcerts,
+  isConcertsCacheFresh,
+  addMyKeyword,
+  trackSearch,
+} from '../lib/api.js'
 import { useAlerts } from '../lib/alerts.js'
 import { formatPeriod } from '../lib/format.js'
 import { matchConcertClassical } from '../lib/classical.js'
 
 const PAGE_SIZE = 20
+
+// 상세 페이지에서 뒤로가기 시 0ms 즉시 복원용 모듈 메모리 캐시
+let lastHomeSearchCache = { concertsRef: null, q: '', state: '', results: [] }
+let savedHomeViewState = { key: '', visibleCount: PAGE_SIZE, scrollY: 0 }
 
 const POPULAR_KEYWORDS = [
   '베토벤',
@@ -241,13 +251,19 @@ function SearchSkeletonCards() {
 
 export default function HomePage() {
   const navigate = useNavigate()
+  const navigationType = useNavigationType()
   const [params, setParams] = useSearchParams()
   const q = params.get('q') || ''
   const state = params.get('state') || 'all'
-  const [data, setData] = useState(null)
-  const [loading, setLoading] = useState(true)
+  const viewKey = `${q}|${state}`
+
+  const [data, setData] = useState(() => getCachedConcerts())
+  const [loading, setLoading] = useState(() => !getCachedConcerts())
   const [inputValue, setInputValue] = useState(q)
-  const [visibleCount, setVisibleCount] = useState(PAGE_SIZE)
+  const [visibleCount, setVisibleCount] = useState(() =>
+    savedHomeViewState.key === viewKey ? savedHomeViewState.visibleCount : PAGE_SIZE
+  )
+  const prevViewKeyRef = useRef(viewKey)
 
   const [registeredKeys, setRegisteredKeys] = useState(() => new Set())
   const [justAddedTarget, setJustAddedTarget] = useState(null)
@@ -272,6 +288,10 @@ export default function HomePage() {
   }, [])
 
   useEffect(() => {
+    if (isConcertsCacheFresh() && data) {
+      setLoading(false)
+      return
+    }
     let cancelled = false
     getConcerts()
       .then((response) => {
@@ -290,10 +310,48 @@ export default function HomePage() {
     setInputValue(q)
   }, [q])
 
-  // Reset pagination when search query or filter changes
+  // Reset pagination only when search query or filter actually changes after mount
   useEffect(() => {
-    setVisibleCount(PAGE_SIZE)
-  }, [q, state])
+    if (prevViewKeyRef.current !== viewKey) {
+      prevViewKeyRef.current = viewKey
+      setVisibleCount(PAGE_SIZE)
+      savedHomeViewState = { key: viewKey, visibleCount: PAGE_SIZE, scrollY: 0 }
+    }
+  }, [viewKey])
+
+  // Restore scroll position immediately when navigating back (POP)
+  useLayoutEffect(() => {
+    if (
+      navigationType === 'POP' &&
+      savedHomeViewState.key === viewKey &&
+      savedHomeViewState.scrollY > 0
+    ) {
+      window.scrollTo(0, savedHomeViewState.scrollY)
+    }
+  }, [])
+
+  // Save visibleCount & scroll position continuously so back navigation restores exact spot
+  useEffect(() => {
+    savedHomeViewState = {
+      key: viewKey,
+      visibleCount,
+      scrollY: savedHomeViewState.key === viewKey ? savedHomeViewState.scrollY : 0,
+    }
+  }, [viewKey, visibleCount])
+
+  useEffect(() => {
+    const onScroll = () => {
+      savedHomeViewState = {
+        key: viewKey,
+        visibleCount,
+        scrollY: window.scrollY,
+      }
+    }
+    window.addEventListener('scroll', onScroll, { passive: true })
+    return () => {
+      window.removeEventListener('scroll', onScroll)
+    }
+  }, [viewKey, visibleCount])
 
   function handleSearch(searchQuery) {
     const trimmed = searchQuery.trim()
@@ -335,10 +393,18 @@ export default function HomePage() {
 
   const concerts = data?.concerts || []
 
-  // Classical fuzzy, abbreviation & full-DB search matching
+  // Classical fuzzy, abbreviation & full-DB search matching (cached across back-navigation)
   const searchResults = useMemo(() => {
     const needle = q.trim()
     if (!needle) return []
+
+    if (
+      lastHomeSearchCache.concertsRef === concerts &&
+      lastHomeSearchCache.q === needle &&
+      lastHomeSearchCache.state === state
+    ) {
+      return lastHomeSearchCache.results
+    }
 
     const matches = []
     for (const concert of concerts) {
@@ -355,7 +421,7 @@ export default function HomePage() {
       }
     }
 
-    return matches.sort((a, b) => {
+    const sorted = matches.sort((a, b) => {
       const isCompA = a.state === '공연완료' ? 1 : 0
       const isCompB = b.state === '공연완료' ? 1 : 0
       if (isCompA !== isCompB) {
@@ -377,6 +443,17 @@ export default function HomePage() {
 
       return (a.title || '').localeCompare(b.title || '', 'ko')
     })
+
+    if (concerts.length > 0) {
+      lastHomeSearchCache = {
+        concertsRef: concerts,
+        q: needle,
+        state,
+        results: sorted,
+      }
+    }
+
+    return sorted
   }, [concerts, q, state])
 
   const hasSearch = Boolean(q.trim())
@@ -398,8 +475,10 @@ export default function HomePage() {
   const hasMore = searchResults.length > visibleCount
   const remainingCount = searchResults.length - visibleCount
 
+  const isBackNav = navigationType === 'POP'
+
   return (
-    <main className="mx-auto max-w-[800px] px-6 py-12 md:py-20 flex flex-col items-center animate-fade-up">
+    <main className={`mx-auto max-w-[800px] px-6 py-12 md:py-20 flex flex-col items-center ${isBackNav ? '' : 'animate-fade-up'}`}>
       {/* Toss style Hero & Search Area */}
       <div className={`w-full flex flex-col items-center transition-all duration-300 ${hasSearch ? 'mb-8' : 'my-auto py-8 sm:py-12'}`}>
         {!hasSearch && (
@@ -553,7 +632,7 @@ export default function HomePage() {
 
       {/* Search Results Section (Only visible when searched) */}
       {hasSearch && (
-        <section className="w-full max-w-[760px] animate-fade-up">
+        <section className={`w-full max-w-[760px] ${isBackNav ? '' : 'animate-fade-up'}`}>
           {/* Result Header & State Filters */}
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-5 pb-3 border-b border-[#f2f4f6]">
             <div>

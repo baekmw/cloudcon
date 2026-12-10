@@ -1,3 +1,12 @@
+const CONCERTS_CACHE_TTL_MS = 10 * 60 * 1000 // 10분
+const TICKET_OPENS_CACHE_TTL_MS = 5 * 60 * 1000 // 5분
+const CONCERT_DETAIL_CACHE_TTL_MS = 10 * 60 * 1000 // 10분
+const MAX_CONCERT_DETAIL_CACHE = 80
+
+let concertsCache = { data: null, fetchedAt: 0, promise: null }
+let ticketOpensCache = { data: null, fetchedAt: 0, promise: null }
+const concertDetailCache = new Map()
+
 async function readJson(response) {
   const data = await response.json().catch(() => ({}))
   if (!response.ok) {
@@ -8,20 +17,119 @@ async function readJson(response) {
   return data
 }
 
+export function getCachedConcerts() {
+  return concertsCache.data
+}
+
+export function isConcertsCacheFresh() {
+  return Boolean(
+    concertsCache.data && Date.now() - concertsCache.fetchedAt < CONCERTS_CACHE_TTL_MS
+  )
+}
+
 export function getConcerts({ refresh = false } = {}) {
+  if (!refresh && isConcertsCacheFresh()) {
+    return Promise.resolve(concertsCache.data)
+  }
+  if (!refresh && concertsCache.promise) {
+    return concertsCache.promise
+  }
+
   const query = refresh ? '?refresh=1' : ''
-  return fetch(`/api/concerts${query}`).then(readJson)
+  const promise = fetch(`/api/concerts${query}`)
+    .then(readJson)
+    .then((data) => {
+      concertsCache = { data, fetchedAt: Date.now(), promise: null }
+      return data
+    })
+    .catch((err) => {
+      concertsCache.promise = null
+      throw err
+    })
+
+  concertsCache.promise = promise
+  return promise
 }
 
 /**
  * 클래식 공연 티켓 오픈 일정 목록 조회 (GET /api/ticket-opens)
  */
-export function getTicketOpens() {
-  return fetch('/api/ticket-opens').then(readJson)
+export function getCachedTicketOpens() {
+  return ticketOpensCache.data
 }
 
-export function getConcert(id) {
-  return fetch(`/api/concerts/${encodeURIComponent(id)}`).then(readJson)
+export function isTicketOpensCacheFresh() {
+  return Boolean(
+    ticketOpensCache.data &&
+      Date.now() - ticketOpensCache.fetchedAt < TICKET_OPENS_CACHE_TTL_MS
+  )
+}
+
+export function getTicketOpens({ refresh = false } = {}) {
+  if (!refresh && isTicketOpensCacheFresh()) {
+    return Promise.resolve(ticketOpensCache.data)
+  }
+  if (!refresh && ticketOpensCache.promise) {
+    return ticketOpensCache.promise
+  }
+
+  const promise = fetch('/api/ticket-opens')
+    .then(readJson)
+    .then((data) => {
+      ticketOpensCache = { data, fetchedAt: Date.now(), promise: null }
+      return data
+    })
+    .catch((err) => {
+      ticketOpensCache.promise = null
+      throw err
+    })
+
+  ticketOpensCache.promise = promise
+  return promise
+}
+
+export function getCachedConcert(id) {
+  const entry = concertDetailCache.get(String(id || ''))
+  return entry?.data || null
+}
+
+export function getConcert(id, { refresh = false } = {}) {
+  const key = String(id || '')
+  const existing = concertDetailCache.get(key)
+
+  if (
+    !refresh &&
+    existing?.data &&
+    Date.now() - existing.fetchedAt < CONCERT_DETAIL_CACHE_TTL_MS
+  ) {
+    return Promise.resolve(existing.data)
+  }
+  if (!refresh && existing?.promise) {
+    return existing.promise
+  }
+
+  const promise = fetch(`/api/concerts/${encodeURIComponent(key)}`)
+    .then(readJson)
+    .then((data) => {
+      if (concertDetailCache.size >= MAX_CONCERT_DETAIL_CACHE) {
+        const oldestKey = concertDetailCache.keys().next().value
+        if (oldestKey) concertDetailCache.delete(oldestKey)
+      }
+      concertDetailCache.set(key, { data, fetchedAt: Date.now(), promise: null })
+      return data
+    })
+    .catch((err) => {
+      const curr = concertDetailCache.get(key)
+      if (curr) curr.promise = null
+      throw err
+    })
+
+  concertDetailCache.set(key, {
+    data: existing?.data || null,
+    fetchedAt: existing?.fetchedAt || 0,
+    promise,
+  })
+  return promise
 }
 
 export function fetchConcertProgram(id, { forceAI = false, apiKey = '' } = {}) {
@@ -232,6 +340,49 @@ export function crawlNolUpcoming() {
 export function crawlTicketOpens() {
   return fetch('/api/admin/crawl-ticket-opens', {
     method: 'POST',
+    credentials: 'include',
+  }).then(readJson)
+}
+
+/**
+ * 공개 문의/건의사항 접수 (POST /api/inquiries)
+ */
+export function submitInquiry({ email, content, category = '일반/개인정보 문의' }) {
+  return fetch('/api/inquiries', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ email, content, category }),
+  }).then(readJson)
+}
+
+/**
+ * 관리자 문의/건의사항 목록 조회 (GET /api/admin/inquiries)
+ */
+export function getAdminInquiries() {
+  return fetch('/api/admin/inquiries', {
+    method: 'GET',
+    credentials: 'include',
+  }).then(readJson)
+}
+
+/**
+ * 관리자 문의/건의사항 처리 상태 변경 (PATCH /api/admin/inquiries/:id)
+ */
+export function updateAdminInquiryStatus(id, status) {
+  return fetch(`/api/admin/inquiries/${encodeURIComponent(id)}`, {
+    method: 'PATCH',
+    credentials: 'include',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ status }),
+  }).then(readJson)
+}
+
+/**
+ * 관리자 문의/건의사항 삭제 (DELETE /api/admin/inquiries/:id)
+ */
+export function deleteAdminInquiry(id) {
+  return fetch(`/api/admin/inquiries/${encodeURIComponent(id)}`, {
+    method: 'DELETE',
     credentials: 'include',
   }).then(readJson)
 }

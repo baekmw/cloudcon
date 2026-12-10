@@ -11,6 +11,7 @@ export const ANALYTICS_PATH = path.join(DATA_DIR, "analytics.json");
 export const NOL_UPCOMING_PATH = path.join(DATA_DIR, "nol_upcoming.json");
 export const YES24_CONCERTS_PATH = path.join(DATA_DIR, "yes24_concerts.json");
 export const KNOWN_CONCERTS_PATH = path.join(DATA_DIR, "known_concerts.json");
+export const INQUIRIES_PATH = path.join(DATA_DIR, "inquiries.json");
 export const LEGACY_PROGRAMS_CACHE_PATH = path.join(
   LEGACY_PROGRAMS_DIR,
   "programs_cache.json"
@@ -207,6 +208,11 @@ export function initDataStorage() {
     if (!fs.existsSync(KNOWN_CONCERTS_PATH)) {
       writeJsonAtomic(KNOWN_CONCERTS_PATH, []);
       console.log(`[Storage] Created initial ${KNOWN_CONCERTS_PATH}`);
+    }
+
+    if (!fs.existsSync(INQUIRIES_PATH)) {
+      writeJsonAtomic(INQUIRIES_PATH, []);
+      console.log(`[Storage] Created initial ${INQUIRIES_PATH}`);
     }
   } catch (err) {
     console.error("[Storage] Failed to initialize data storage:", err.message);
@@ -675,4 +681,36 @@ export function saveKnownConcertIds(idsSetOrArray) {
     ? [...idsSetOrArray]
     : [];
   return writeJsonAtomic(KNOWN_CONCERTS_PATH, arr);
+}
+
+/**
+ * 사용자 문의/건의사항 저장소 헬퍼 (`server/data/inquiries.json`)
+ */
+const MAX_INQUIRIES = 500;
+
+export function loadInquiries() {
+  initDataStorage();
+  const raw = readJsonSafe(INQUIRIES_PATH, []);
+  return Array.isArray(raw) ? raw : [];
+}
+
+export function saveInquiries(inquiries) {
+  const list = Array.isArray(inquiries) ? inquiries.slice(0, MAX_INQUIRIES) : [];
+  return writeJsonAtomic(INQUIRIES_PATH, list);
+}
+
+export function appendInquiry({ email, content, category = "일반/개인정보 문의", ip = "" }) {
+  const list = loadInquiries();
+  const entry = {
+    id: crypto.randomBytes(8).toString("hex"),
+    email: String(email || "").trim().toLowerCase(),
+    category: String(category || "일반/개인정보 문의").trim(),
+    content: String(content || "").trim(),
+    status: "unread",
+    createdAt: getKstTimestampString(),
+    ipMasked: maskIp(ip),
+  };
+  const next = [entry, ...list].slice(0, MAX_INQUIRIES);
+  saveInquiries(next);
+  return entry;
 }

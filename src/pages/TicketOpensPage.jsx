@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useState } from 'react'
-import { Link } from 'react-router-dom'
+import { useEffect, useLayoutEffect, useMemo, useState } from 'react'
+import { Link, useNavigationType } from 'react-router-dom'
 import {
   Ticket,
   Calendar,
@@ -13,7 +13,13 @@ import {
   Sparkles,
 } from 'lucide-react'
 import Poster from '../components/Poster.jsx'
-import { getTicketOpens } from '../lib/api.js'
+import {
+  getTicketOpens,
+  getCachedTicketOpens,
+  isTicketOpensCacheFresh,
+} from '../lib/api.js'
+
+let savedTicketOpensViewState = { filterTab: 'all', searchQuery: '', scrollY: 0 }
 
 function formatKoreanDateTime(dateStr) {
   if (!dateStr) return ''
@@ -65,15 +71,27 @@ function DDayBadge({ dDay, isPast, isToday, isTomorrow, dDayLabel }) {
 }
 
 export default function TicketOpensPage() {
-  const [ticketOpens, setTicketOpens] = useState([])
-  const [loading, setLoading] = useState(true)
+  const navigationType = useNavigationType()
+  const isBackNav = navigationType === 'POP'
+
+  const cached = getCachedTicketOpens()
+  const [ticketOpens, setTicketOpens] = useState(() => cached?.ticketOpens || [])
+  const [loading, setLoading] = useState(() => !cached)
   const [error, setError] = useState(null)
-  const [filterTab, setFilterTab] = useState('all') // 'all' | 'today_tomorrow' | 'this_week' | 'upcoming'
-  const [searchQuery, setSearchQuery] = useState('')
+  const [filterTab, setFilterTab] = useState(() =>
+    isBackNav ? savedTicketOpensViewState.filterTab : 'all'
+  )
+  const [searchQuery, setSearchQuery] = useState(() =>
+    isBackNav ? savedTicketOpensViewState.searchQuery : ''
+  )
 
   useEffect(() => {
+    if (isTicketOpensCacheFresh() && ticketOpens.length > 0) {
+      setLoading(false)
+      return
+    }
     let cancelled = false
-    setLoading(true)
+    if (!getCachedTicketOpens()) setLoading(true)
     getTicketOpens()
       .then((res) => {
         if (!cancelled) {
@@ -91,6 +109,32 @@ export default function TicketOpensPage() {
       cancelled = true
     }
   }, [])
+
+  useLayoutEffect(() => {
+    if (isBackNav && savedTicketOpensViewState.scrollY > 0) {
+      window.scrollTo(0, savedTicketOpensViewState.scrollY)
+    }
+  }, [])
+
+  useEffect(() => {
+    savedTicketOpensViewState = {
+      filterTab,
+      searchQuery,
+      scrollY: savedTicketOpensViewState.scrollY,
+    }
+  }, [filterTab, searchQuery])
+
+  useEffect(() => {
+    const onScroll = () => {
+      savedTicketOpensViewState = {
+        filterTab,
+        searchQuery,
+        scrollY: window.scrollY,
+      }
+    }
+    window.addEventListener('scroll', onScroll, { passive: true })
+    return () => window.removeEventListener('scroll', onScroll)
+  }, [filterTab, searchQuery])
 
   const filteredItems = useMemo(() => {
     let list = ticketOpens
@@ -129,7 +173,7 @@ export default function TicketOpensPage() {
   }, [ticketOpens, filterTab, searchQuery])
 
   return (
-    <div className="mx-auto max-w-[840px] px-4 sm:px-6 py-8 md:py-12 animate-fade-up">
+    <div className={`mx-auto max-w-[840px] px-4 sm:px-6 py-8 md:py-12 ${isBackNav ? '' : 'animate-fade-up'}`}>
       {/* Page Header */}
       <div className="mb-8">
         <h1 className="text-[24px] sm:text-[28px] font-extrabold text-[#191f28] tracking-tight">

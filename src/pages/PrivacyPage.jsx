@@ -1,8 +1,67 @@
-import { ArrowLeft, ShieldCheck, Mail, Lock, Trash2, CheckCircle2 } from 'lucide-react'
+import { useState } from 'react'
+import {
+  ArrowLeft,
+  ShieldCheck,
+  CheckCircle2,
+  Send,
+  AlertCircle,
+  MessageSquare,
+} from 'lucide-react'
 import { Link } from 'react-router-dom'
 import { Card, CardContent } from '../components/ui/card.jsx'
+import { submitInquiry } from '../lib/api.js'
+
+const INQUIRY_CATEGORIES = [
+  '개인정보 문의',
+  '건의사항',
+  '서비스 질문',
+  '오류 제보',
+]
 
 export default function PrivacyPage() {
+  const [category, setCategory] = useState(INQUIRY_CATEGORIES[0])
+  const [email, setEmail] = useState('')
+  const [content, setContent] = useState('')
+  const [submitting, setSubmitting] = useState(false)
+  const [errorMsg, setErrorMsg] = useState('')
+  const [submittedMsg, setSubmittedMsg] = useState('')
+
+  async function handleInquirySubmit(e) {
+    e.preventDefault()
+    setErrorMsg('')
+    setSubmittedMsg('')
+
+    const cleanEmail = email.trim()
+    const cleanContent = content.trim()
+    if (!cleanEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+      setErrorMsg('답변 받으실 올바른 이메일 주소를 입력해 주세요.')
+      return
+    }
+    if (cleanContent.length < 5) {
+      setErrorMsg('건의사항 또는 질문 내용을 5자 이상 입력해 주세요.')
+      return
+    }
+
+    setSubmitting(true)
+    try {
+      const res = await submitInquiry({
+        email: cleanEmail,
+        content: cleanContent,
+        category,
+      })
+      setSubmittedMsg(
+        res?.message ||
+          '문의가 정상적으로 접수되었습니다. 확인 후 입력하신 이메일로 안내드리겠습니다.'
+      )
+      setEmail('')
+      setContent('')
+    } catch (err) {
+      setErrorMsg(err?.message || '문의 접수에 실패했습니다. 잠시 후 다시 시도해 주세요.')
+    } finally {
+      setSubmitting(false)
+    }
+  }
+
   return (
     <main className="min-h-screen bg-[#f9fafb] py-10 px-4 sm:px-6">
       <div className="mx-auto max-w-[820px] space-y-6">
@@ -65,13 +124,16 @@ export default function PrivacyPage() {
               </p>
               <ul className="list-disc list-inside space-y-1 text-[#333d4b] pl-1">
                 <li>
-                  <strong>필수 수집 항목:</strong> 이메일 주소, 알림 희망 키워드(아티스트명, 작곡가명, 곡명, 공연장 등)
+                  <strong>알림 서비스 필수 수집 항목:</strong> 이메일 주소, 알림 희망 키워드(아티스트명, 작곡가명, 곡명, 공연장 등)
+                </li>
+                <li>
+                  <strong>문의·건의 접수 시 수집 항목:</strong> 회신용 이메일 주소, 문의·건의 내용
                 </li>
                 <li>
                   <strong>서비스 이용 과정에서 자동 생성되는 항목:</strong> 접속 로그, 쿠키(비회원 인증 세션 유지 목적), 서비스 방문 통계(개인을 식별할 수 없는 비식별 통계)
                 </li>
                 <li>
-                  <strong>수집 방법:</strong> 서비스 내 알림 신청 페이지를 통한 이용자의 직접 입력 및 동의
+                  <strong>수집 방법:</strong> 서비스 내 알림 신청 페이지 및 개인정보 처리방침 문의 양식을 통한 이용자의 직접 입력 및 동의
                 </li>
               </ul>
             </div>
@@ -107,6 +169,9 @@ export default function PrivacyPage() {
                 </li>
                 <li>
                   <strong>즉시 파기:</strong> 이용자가 웹페이지의 &lsquo;서버에서 완전 삭제&rsquo; 기능을 실행하거나, 수신된 이메일 하단의 &lsquo;수신 거부&rsquo; 링크를 클릭하는 즉시 서버에 저장된 이메일과 모든 키워드가 영구 파기됩니다.
+                </li>
+                <li>
+                  <strong>문의·건의 내역:</strong> 접수된 문의 및 회신용 이메일은 확인 및 처리 완료 후 지체 없이 파기합니다.
                 </li>
               </ul>
             </div>
@@ -188,18 +253,134 @@ export default function PrivacyPage() {
           </div>
 
           {/* 제8조 */}
-          <div className="p-6 sm:p-7 space-y-3">
+          <div className="p-6 sm:p-7 space-y-4">
             <h3 className="text-[17px] font-bold text-[#191f28]">
-              제8조 (개인정보 보호책임자 및 문의처)
+              제8조 (개인정보 보호책임자 및 문의·건의 접수)
             </h3>
-            <div className="text-[14px] text-[#4e5968] leading-relaxed space-y-2 break-keep">
+            <div className="text-[14px] text-[#4e5968] leading-relaxed space-y-3 break-keep">
               <p>
-                서비스는 이용자의 개인정보를 보호하고 관련 고충을 처리하기 위하여 아래와 같이 담당자를 지정하고 있습니다.
+                서비스는 이용자의 개인정보를 보호하고 관련 고충 및 서비스 이용 문의를 처리하기 위하여 아래와 같이 담당자를 지정하고 있습니다. 개인정보 열람·정정·삭제 요청, 건의사항 및 질문은 아래 온라인 문의 양식을 통해 접수해 주시면 운영팀이 확인 후 입력하신 이메일로 안내해 드립니다.
               </p>
               <div className="p-4 rounded-xl bg-[#f9fafb] border border-[#e5e8eb] text-[13.5px] text-[#333d4b] space-y-1">
                 <p><strong>서비스명:</strong> 클라우드콘 (cloudcon)</p>
                 <p><strong>개인정보 보호책임자:</strong> 클라우드콘 운영팀</p>
-                <p><strong>문의 이메일:</strong> <a href="mailto:cloudcon.official@gmail.com" className="text-[#3182f6] hover:underline">cloudcon.official@gmail.com</a></p>
+                <p><strong>접수 창구:</strong> 아래 온라인 문의·건의 양식 (24시간 접수 가능)</p>
+              </div>
+
+              {/* 온라인 문의 / 건의사항 접수 폼 */}
+              <div className="mt-4 rounded-2xl border border-[#e5e8eb] bg-[#f8fafc] p-5 sm:p-6">
+                <div className="flex items-center gap-2 mb-3.5">
+                  <MessageSquare className="h-4.5 w-4.5 text-[#3182f6]" />
+                  <h4 className="text-[15.5px] font-bold text-[#191f28]">
+                    건의사항 및 질문 보내기
+                  </h4>
+                </div>
+
+                {submittedMsg ? (
+                  <div className="rounded-xl bg-[#e8faf3] border border-[#03b26c]/25 p-4 text-[13.5px] text-[#027a48] space-y-2.5">
+                    <div className="flex items-start gap-2">
+                      <CheckCircle2 className="h-4.5 w-4.5 shrink-0 mt-0.5 text-[#03b26c]" />
+                      <p className="font-semibold leading-relaxed">{submittedMsg}</p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setSubmittedMsg('')}
+                      className="text-[12.5px] font-semibold text-[#027a48] underline hover:opacity-80 cursor-pointer"
+                    >
+                      추가 문의 작성하기
+                    </button>
+                  </div>
+                ) : (
+                  <form onSubmit={handleInquirySubmit} className="space-y-4">
+                    {/* 문의 유형 선택 */}
+                    <div>
+                      <label className="block text-[12.5px] font-semibold text-[#4e5968] mb-1.5">
+                        문의 유형
+                      </label>
+                      <div className="flex flex-wrap gap-1.5">
+                        {INQUIRY_CATEGORIES.map((cat) => (
+                          <button
+                            key={cat}
+                            type="button"
+                            onClick={() => setCategory(cat)}
+                            className={`px-3 py-1.5 rounded-lg text-[12.5px] font-semibold transition-colors cursor-pointer ${
+                              category === cat
+                                ? 'bg-[#3182f6] text-white'
+                                : 'bg-white border border-[#e5e8eb] text-[#6b7684] hover:text-[#191f28]'
+                            }`}
+                          >
+                            {cat}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    {/* 회신 받을 이메일 */}
+                    <div>
+                      <label
+                        htmlFor="inquiry-email"
+                        className="block text-[12.5px] font-semibold text-[#4e5968] mb-1.5"
+                      >
+                        답변 받으실 이메일 <span className="text-[#f04452]">*</span>
+                      </label>
+                      <input
+                        id="inquiry-email"
+                        type="email"
+                        required
+                        value={email}
+                        onChange={(e) => setEmail(e.target.value)}
+                        placeholder="example@email.com"
+                        className="w-full h-11 rounded-xl border border-[#e5e8eb] bg-white px-3.5 text-[14px] text-[#191f28] placeholder-[#8b95a1] focus:outline-none focus:border-[#3182f6] focus:ring-2 focus:ring-[#3182f6]/15"
+                      />
+                    </div>
+
+                    {/* 건의사항 및 질문 */}
+                    <div>
+                      <div className="flex items-center justify-between mb-1.5">
+                        <label
+                          htmlFor="inquiry-content"
+                          className="block text-[12.5px] font-semibold text-[#4e5968]"
+                        >
+                          건의사항 및 질문 내용 <span className="text-[#f04452]">*</span>
+                        </label>
+                        <span className="text-[11.5px] text-[#8b95a1]">
+                          {content.length} / 2000
+                        </span>
+                      </div>
+                      <textarea
+                        id="inquiry-content"
+                        required
+                        rows={4}
+                        maxLength={2000}
+                        value={content}
+                        onChange={(e) => setContent(e.target.value)}
+                        placeholder="개인정보 관련 문의, 서비스 개선 건의, 오류 제보 등 무엇이든 자유롭게 남겨주세요."
+                        className="w-full rounded-xl border border-[#e5e8eb] bg-white px-3.5 py-3 text-[14px] text-[#191f28] placeholder-[#8b95a1] focus:outline-none focus:border-[#3182f6] focus:ring-2 focus:ring-[#3182f6]/15 resize-y"
+                      />
+                    </div>
+
+                    {errorMsg && (
+                      <div className="flex items-center gap-1.5 text-[13px] font-medium text-[#f04452]">
+                        <AlertCircle className="h-4 w-4 shrink-0" />
+                        <span>{errorMsg}</span>
+                      </div>
+                    )}
+
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-1">
+                      <p className="text-[12px] text-[#8b95a1] leading-snug break-keep">
+                        입력하신 이메일은 문의 확인 및 회신 목적으로만 사용되며, 처리 완료 후 지체 없이 파기됩니다.
+                      </p>
+                      <button
+                        type="submit"
+                        disabled={submitting}
+                        className="inline-flex items-center justify-center gap-1.5 px-5 h-10 rounded-xl bg-[#3182f6] hover:bg-[#1b64da] disabled:bg-[#8b95a1] text-white text-[13.5px] font-bold transition-colors shrink-0 cursor-pointer"
+                      >
+                        <Send className="h-3.5 w-3.5" />
+                        <span>{submitting ? '접수 중...' : '문의 접수하기'}</span>
+                      </button>
+                    </div>
+                  </form>
+                )}
               </div>
             </div>
           </div>

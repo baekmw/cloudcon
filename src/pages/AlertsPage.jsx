@@ -27,6 +27,7 @@ import {
   disconnectDevice,
   unsubscribeAllData,
   getConcerts,
+  getCachedConcerts,
 } from '../lib/api.js'
 import { clearLocalAlerts } from '../lib/alerts.js'
 import { matchConcertClassical } from '../lib/classical.js'
@@ -78,7 +79,7 @@ export default function AlertsPage() {
   const [manageError, setManageError] = useState('')
   const [deletingAll, setDeletingAll] = useState(false)
   const [deletedSuccessMessage, setDeletedSuccessMessage] = useState('')
-  const [concerts, setConcerts] = useState([])
+  const [concerts, setConcerts] = useState(() => getCachedConcerts()?.concerts || [])
   const [expandedKeyword, setExpandedKeyword] = useState(null)
 
   useEffect(() => {

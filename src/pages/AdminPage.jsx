@@ -29,21 +29,26 @@ import {
   Clock,
   BarChart3,
   ArrowUpRight,
+  MessageSquare,
+  Copy,
 } from 'lucide-react'
 import {
   adminLogin,
   adminLogout,
   crawlNolUpcoming,
   crawlTicketOpens,
+  deleteAdminInquiry,
   deleteAdminSubscriber,
   getAdminCache,
   getAdminDashboard,
+  getAdminInquiries,
   getAdminSubscribers,
   getConcerts,
   reextractEmptyPrograms,
   runAdminBatch,
   toggleAdminSubscriberVerify,
   updateAdminCache,
+  updateAdminInquiryStatus,
 } from '../lib/api.js'
 
 export default function AdminPage() {
@@ -54,6 +59,8 @@ export default function AdminPage() {
 
   const [dashboard, setDashboard] = useState(null)
   const [subscribers, setSubscribers] = useState([])
+  const [inquiries, setInquiries] = useState([])
+  const [inquiryFilter, setInquiryFilter] = useState('all') // 'all' | 'unread' | 'resolved'
   const [cacheData, setCacheData] = useState({})
   const [concertsMap, setConcertsMap] = useState({})
 
@@ -90,15 +97,17 @@ export default function AdminPage() {
   const fetchAllAdminData = useCallback(async (silent = false) => {
     if (!silent) setLoadingData(true)
     try {
-      const [dashRes, subRes, cacheRes, concertsRes] = await Promise.all([
+      const [dashRes, subRes, cacheRes, concertsRes, inqRes] = await Promise.all([
         getAdminDashboard(),
         getAdminSubscribers(),
         getAdminCache(),
         getConcerts().catch(() => ({ concerts: [] })),
+        getAdminInquiries().catch(() => ({ inquiries: [] })),
       ])
       setDashboard(dashRes)
       setSubscribers(subRes?.subscribers || [])
       setCacheData(cacheRes?.cache || {})
+      setInquiries(inqRes?.inquiries || [])
 
       const map = {}
       for (const c of concertsRes?.concerts || []) {
@@ -234,6 +243,58 @@ export default function AdminPage() {
       showToast(err?.message || '구독자 삭제에 실패했습니다.', 'error')
     }
   }
+
+  async function handleToggleInquiryStatus(inquiry) {
+    const nextStatus = inquiry.status === 'resolved' ? 'unread' : 'resolved'
+    try {
+      await updateAdminInquiryStatus(inquiry.id, nextStatus)
+      setInquiries((prev) =>
+        prev.map((item) =>
+          item.id === inquiry.id ? { ...item, status: nextStatus } : item
+        )
+      )
+      showToast(
+        nextStatus === 'resolved' ? '문의를 처리 완료로 표시했습니다.' : '문의를 미확인 상태로 변경했습니다.',
+        'success'
+      )
+    } catch (err) {
+      showToast(err?.message || '상태 변경에 실패했습니다.', 'error')
+    }
+  }
+
+  async function handleDeleteInquiry(id) {
+    if (!window.confirm('이 문의 내역을 영구 삭제하시겠습니까?')) return
+    try {
+      await deleteAdminInquiry(id)
+      setInquiries((prev) => prev.filter((item) => item.id !== id))
+      showToast('문의 내역이 삭제되었습니다.', 'success')
+    } catch (err) {
+      showToast(err?.message || '문의 삭제에 실패했습니다.', 'error')
+    }
+  }
+
+  function handleCopyEmail(email) {
+    if (!email) return
+    navigator.clipboard
+      ?.writeText(email)
+      .then(() => showToast(`이메일 주소(${email})가 복사되었습니다.`, 'success'))
+      .catch(() => {})
+  }
+
+  const unreadInquiriesCount = useMemo(
+    () => inquiries.filter((item) => item.status !== 'resolved').length,
+    [inquiries]
+  )
+
+  const filteredInquiries = useMemo(() => {
+    if (inquiryFilter === 'unread') {
+      return inquiries.filter((item) => item.status !== 'resolved')
+    }
+    if (inquiryFilter === 'resolved') {
+      return inquiries.filter((item) => item.status === 'resolved')
+    }
+    return inquiries
+  }, [inquiries, inquiryFilter])
 
   const normalizeProgramList = useCallback((rawEntry) => {
     const programs = Array.isArray(rawEntry)
@@ -807,6 +868,11 @@ export default function AdminPage() {
                 id: 'visitors',
                 label: `방문자 상세 분석 (${dashboard?.visitorStats?.recentLogs?.length || 0})`,
               },
+              {
+                id: 'inquiries',
+                label: `문의 · 건의함 (${inquiries.length})`,
+                badge: unreadInquiriesCount,
+              },
             ].map((tab) => {
               const active = activeTab === tab.id
               return (
@@ -814,13 +880,18 @@ export default function AdminPage() {
                   key={tab.id}
                   type="button"
                   onClick={() => setActiveTab(tab.id)}
-                  className={`px-4 py-2.5 text-[13.5px] font-bold rounded-t-xl border-b-2 transition-colors whitespace-nowrap cursor-pointer ${
+                  className={`inline-flex items-center gap-1.5 px-4 py-2.5 text-[13.5px] font-bold rounded-t-xl border-b-2 transition-colors whitespace-nowrap cursor-pointer ${
                     active
                       ? 'border-[#3182f6] text-[#3182f6] bg-white'
                       : 'border-transparent text-[#6b7684] hover:text-[#191f28]'
                   }`}
                 >
-                  {tab.label}
+                  <span>{tab.label}</span>
+                  {tab.badge > 0 && (
+                    <span className="inline-flex items-center justify-center min-w-[18px] h-[18px] px-1 rounded-full bg-[#f04452] text-white text-[10.5px] font-extrabold leading-none">
+                      {tab.badge}
+                    </span>
+                  )}
                 </button>
               )
             })}
@@ -1730,6 +1801,133 @@ export default function AdminPage() {
                   )}
                 </div>
               </div>
+            </div>
+          )}
+
+          {/* 탭 5: 문의 · 건의함 */}
+          {activeTab === 'inquiries' && (
+            <div className="space-y-4">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-[#f2f4f6]">
+                <div className="flex items-center gap-2">
+                  <MessageSquare className="h-4.5 w-4.5 text-[#3182f6]" />
+                  <h3 className="text-[15px] font-bold text-[#191f28]">
+                    접수된 건의사항 및 질문
+                  </h3>
+                  <span className="text-[12.5px] text-[#8b95a1]">
+                    미확인 <strong className="text-[#f04452]">{unreadInquiriesCount}건</strong> / 전체 {inquiries.length}건
+                  </span>
+                </div>
+
+                <div className="flex items-center gap-1 bg-[#f2f4f6] p-1 rounded-xl self-start sm:self-auto">
+                  {[
+                    ['all', `전체 (${inquiries.length})`],
+                    ['unread', `미확인 (${unreadInquiriesCount})`],
+                    ['resolved', `처리 완료 (${inquiries.length - unreadInquiriesCount})`],
+                  ].map(([key, label]) => (
+                    <button
+                      key={key}
+                      type="button"
+                      onClick={() => setInquiryFilter(key)}
+                      className={`px-3 py-1 text-[12px] font-semibold rounded-lg transition-colors cursor-pointer ${
+                        inquiryFilter === key
+                          ? 'bg-white text-[#191f28] shadow-xs'
+                          : 'text-[#6b7684] hover:text-[#191f28]'
+                      }`}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {filteredInquiries.length === 0 ? (
+                <div className="py-12 text-center rounded-xl border border-dashed border-[#e5e8eb] text-[#8b95a1]">
+                  <MessageSquare className="h-8 w-8 mx-auto mb-2 opacity-40" />
+                  <p className="text-[13.5px] font-semibold text-[#4e5968]">
+                    표시할 문의 내역이 없습니다.
+                  </p>
+                  <p className="text-[12px] mt-1">
+                    개인정보 처리방침 페이지에서 사용자가 접수한 문의와 건의사항이 이곳에 표시됩니다.
+                  </p>
+                </div>
+              ) : (
+                <div className="space-y-3">
+                  {filteredInquiries.map((item) => {
+                    const isResolved = item.status === 'resolved'
+                    return (
+                      <div
+                        key={item.id}
+                        className={`rounded-xl border p-4 transition-colors ${
+                          isResolved
+                            ? 'bg-[#f9fafb] border-[#e5e8eb]'
+                            : 'bg-white border-[#3182f6]/35 shadow-xs'
+                        }`}
+                      >
+                        <div className="flex flex-wrap items-center justify-between gap-2 pb-2.5 mb-2.5 border-b border-[#f2f4f6]">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span
+                              className={`inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-bold ${
+                                isResolved
+                                  ? 'bg-[#e8faf3] text-[#03b26c]'
+                                  : 'bg-[#fff0f1] text-[#f04452]'
+                              }`}
+                            >
+                              {isResolved ? '처리 완료' : '미확인'}
+                            </span>
+                            <span className="inline-flex items-center px-2 py-0.5 rounded-md bg-[#e8f3ff] text-[#3182f6] text-[11px] font-bold">
+                              {item.category || '일반 문의'}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => handleCopyEmail(item.email)}
+                              title="이메일 복사"
+                              className="inline-flex items-center gap-1 text-[13px] font-bold text-[#191f28] hover:text-[#3182f6] cursor-pointer"
+                            >
+                              <Mail className="h-3.5 w-3.5 text-[#8b95a1]" />
+                              <span>{item.email}</span>
+                              <Copy className="h-3 w-3 text-[#8b95a1]" />
+                            </button>
+                          </div>
+
+                          <div className="flex items-center gap-2 text-[11.5px] text-[#8b95a1]">
+                            <span className="font-mono">{item.createdAt}</span>
+                            {item.ipMasked && (
+                              <span className="font-mono text-[11px]">({item.ipMasked})</span>
+                            )}
+                          </div>
+                        </div>
+
+                        <p className="text-[13.5px] text-[#333d4b] leading-relaxed whitespace-pre-wrap break-words">
+                          {item.content}
+                        </p>
+
+                        <div className="mt-3 pt-2.5 border-t border-[#f2f4f6] flex items-center justify-end gap-2">
+                          <button
+                            type="button"
+                            onClick={() => handleToggleInquiryStatus(item)}
+                            className={`inline-flex items-center gap-1 px-3 py-1.5 rounded-lg text-[12px] font-semibold transition-colors cursor-pointer ${
+                              isResolved
+                                ? 'border border-[#e5e8eb] bg-white text-[#6b7684] hover:text-[#191f28]'
+                                : 'bg-[#3182f6] hover:bg-[#1b64da] text-white'
+                            }`}
+                          >
+                            <Check className="h-3.5 w-3.5" />
+                            <span>{isResolved ? '미확인으로 되돌리기' : '처리 완료 표시'}</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleDeleteInquiry(item.id)}
+                            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-[#e5e8eb] bg-white text-[12px] font-semibold text-[#6b7684] hover:text-[#f04452] hover:border-[#f04452]/40 hover:bg-[#fff0f1] transition-colors cursor-pointer"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                            <span>삭제</span>
+                          </button>
+                        </div>
+                      </div>
+                    )
+                  })}
+                </div>
+              )}
             </div>
           )}
         </div>
